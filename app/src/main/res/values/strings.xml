@@ -1,1 +1,3 @@
-
+<resources>
+    <string name="touch_description">اجرای لمس‌هایی که CocBot برای بازی انجام می‌دهد. فقط با فعال‌سازی دستی کاربر.</string>
+</resources>
