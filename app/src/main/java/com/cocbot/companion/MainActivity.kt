@@ -52,6 +52,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -98,6 +99,20 @@ fun NumField(label: String, key: String, def: Int) {
 }
 
 @Composable
+fun KeyField(label: String, provider: String) {
+    val ctx = LocalContext.current
+    var text by remember { mutableStateOf(Llm.key(ctx, provider)) }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it; Llm.setKey(ctx, provider, it) },
+        label = { Text(label) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
 fun MainScreen(onTeach: () -> Unit) {
     val ctx = LocalContext.current
     var tick by remember { mutableStateOf(0) }
@@ -120,6 +135,8 @@ fun MainScreen(onTeach: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text("CocBot", style = MaterialTheme.typography.headlineSmall)
+        val lastLine = BotLog.last(1).firstOrNull() ?: ""
+        if (lastLine.isNotEmpty()) Text("آخرین پیام: " + lastLine, style = MaterialTheme.typography.bodyMedium)
         Text("هشدار: بازی خودکار خلاف قوانین Supercell است و حساب ممکن است مسدود شود. با مسئولیت خودت استفاده کن.", style = MaterialTheme.typography.bodySmall)
         Text(
             "تصویر: " + (if (CaptureService.running) "فعال" else "خاموش") +
@@ -147,6 +164,44 @@ fun MainScreen(onTeach: () -> Unit) {
             Switch(checked = record, onCheckedChange = { record = it; Config.setInt(ctx, Config.RECORD, if (it) 1 else 0); if (it) Recorder.reset() })
             Text("ضبط تصویر هر ۲٫۵ ثانیه (Download/CocBot) برای بهتر شدن ربات")
         }
+        Text("بررسی اینکه کار می‌کند", style = MaterialTheme.typography.titleMedium)
+        Text("برای دیدن لمس‌ها: تنظیمات گوشی > گزینه‌های توسعه‌دهنده > Show taps را روشن کن؛ هر لمس ربات یک نقطه نشان می‌دهد.", style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = {
+            Thread {
+                if (!TouchService.connected()) {
+                    BotLog.e("آزمایش لمس: سرویس لمس خاموش است؛ در دسترسی‌پذیری CocBot را روشن کن")
+                } else {
+                    BotLog.i("آزمایش لمس: ۳ ثانیه دیگر وسط صفحه لمس و کشیدن انجام می‌شود؛ به صفحهٔ دلخواه برو")
+                    try { Thread.sleep(3000) } catch (_: InterruptedException) { }
+                    val a = TouchService.tap(0.5f, 0.5f)
+                    try { Thread.sleep(400) } catch (_: InterruptedException) { }
+                    val b = TouchService.swipe(0.3f, 0.5f, 0.7f, 0.5f, 400L)
+                    BotLog.i("آزمایش لمس: ضربه " + (if (a) "موفق" else "ناموفق") + " | کشیدن " + (if (b) "موفق" else "ناموفق"))
+                }
+            }.start()
+        }, modifier = Modifier.fillMaxWidth()) { Text("آزمایش لمس (وسط صفحه)") }
+        OutlinedButton(onClick = {
+            Thread {
+                val names = Templates.listAll().filter { it.startsWith("tpl:") }.map { it.removePrefix("tpl:") }
+                if (names.isEmpty()) BotLog.e("هنوز دکمه‌ای یاد داده نشده")
+                val age = FrameStore.age()
+                BotLog.i("تصویر: " + (if (age == Long.MAX_VALUE) "هیچ" else (age.toString() + " میلی‌ثانیه پیش")))
+                for (n in names) {
+                    val h = FrameStore.use { Templates.find(it, n, 0.01f) }
+                    BotLog.i("«" + n + "» شباهت " + (if (h == null) "کمتر از ۰٫۰۱ یا نیست" else String.format("%.2f", h.score)) + " (لازم ۰٫۸۰)")
+                }
+            }.start()
+        }, modifier = Modifier.fillMaxWidth()) { Text("بررسی زنده: ربات الان چه می‌بیند؟") }
+        val preview = FrameStore.copy()
+        if (preview != null) {
+            Text("آخرین تصویر دریافتی (" + preview.width + "×" + preview.height + "):", style = MaterialTheme.typography.bodySmall)
+            Image(
+                bitmap = preview.asImageBitmap(), contentDescription = null, contentScale = ContentScale.FillWidth,
+                modifier = Modifier.fillMaxWidth().aspectRatio(preview.width.toFloat() / preview.height.toFloat())
+            )
+        } else {
+            Text("هنوز تصویری دریافت نشده؛ «۱) شروع دریافت تصویر» را بزن.", style = MaterialTheme.typography.bodySmall)
+        }
         Text("تنظیمات", style = MaterialTheme.typography.titleMedium)
         NumField("حداقل طلا", Config.MIN_GOLD, 300000)
         NumField("حداقل اکسیر", Config.MIN_ELIXIR, 300000)
@@ -155,6 +210,21 @@ fun MainScreen(onTeach: () -> Unit) {
         NumField("تعداد لمس برای هر نیرو", Config.TAPS_PER_TROOP, 12)
         NumField("فاصلهٔ لمس‌ها (میلی‌ثانیه)", Config.TAP_GAP_MS, 110)
         NumField("حداکثر زمان نبرد (ثانیه)", Config.MAX_BATTLE_SEC, 170)
+        Text("هوش مصنوعی (انتخاب خودکار مدل رایگان)", style = MaterialTheme.typography.titleMedium)
+        Text("برای بررسی هر بیس، عکس بیس به سرویس انتخاب‌شده فرستاده می‌شود. کلیدها فقط روی همین گوشی می‌مانند؛ هرگز در چت یا GitHub نگذار.", style = MaterialTheme.typography.bodySmall)
+        KeyField("کلید Gemini (Google AI Studio)", "gemini")
+        KeyField("کلید OpenRouter", "openrouter")
+        var useAi by remember { mutableStateOf(Llm.enabled(ctx)) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Switch(checked = useAi, onCheckedChange = { useAi = it; Llm.setEnabled(ctx, it) })
+            Text("هوش مصنوعی بیس را بررسی کند و نقطهٔ حمله را انتخاب کند")
+        }
+        OutlinedButton(onClick = {
+            Thread {
+                val r = Llm.ask(ctx, "Reply with JSON {\"ok\": true}", null)
+                BotLog.i(if (r != null) "هوش مصنوعی وصل است: " + Llm.lastModel else "هیچ مدلی جواب نداد (کلید و اینترنت را بررسی کن)")
+            }.start()
+        }, modifier = Modifier.fillMaxWidth()) { Text("آزمایش اتصال هوش مصنوعی") }
         Text("گزارش", style = MaterialTheme.typography.titleMedium)
         Text(BotLog.last(30).joinToString("\n"), style = MaterialTheme.typography.bodySmall)
     }
@@ -165,7 +235,7 @@ private val PT_NAMES = listOf(
     "troop_1", "troop_2", "troop_3", "troop_4", "troop_5", "troop_6", "siege_1", "hero_1", "hero_2",
     "deploy_1", "deploy_2", "deploy_3", "deploy_4", "deploy_5", "deploy_6"
 )
-private val RECT_NAMES = listOf("gold", "elixir", "dark")
+private val RECT_NAMES = listOf("gold", "elixir", "dark", "result_percent")
 
 @Composable
 fun TeachScreen(onBack: () -> Unit) {

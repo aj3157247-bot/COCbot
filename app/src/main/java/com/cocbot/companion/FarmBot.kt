@@ -23,6 +23,9 @@ object FarmBot {
     private var idle = 0
     private var lastKnown = 0L
     private var battleStart = 0L
+    private var plan: Planner.Plan? = null
+    private var lastGold: Int? = null
+    private var lastElixir: Int? = null
 
     fun start(ctx: Context) {
         if (running) return
@@ -33,6 +36,19 @@ object FarmBot {
         skips = 0
         idle = 0
         lastKnown = System.currentTimeMillis()
+        // The bot looks at the screen: the game must be in front, not this app.
+        try {
+            val launch = app.packageManager.getLaunchIntentForPackage("com.supercell.clashofclans")
+            if (launch != null) {
+                launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                app.startActivity(launch)
+                BotLog.i("بازی را باز می‌کنم؛ اگر باز نشد خودت Clash of Clans را باز کن")
+            } else {
+                BotLog.e("Clash of Clans پیدا نشد؛ خودت بازی را باز کن")
+            }
+        } catch (e: Throwable) {
+            BotLog.e("باز کردن بازی ناموفق: " + (e.message ?: ""))
+        }
         thread = Thread { loop(app) }.also {
             it.isDaemon = true
             it.start()
@@ -83,6 +99,7 @@ object FarmBot {
                 running = false
                 return
             }
+            sleep(4000)
             while (running) {
                 if (FrameStore.age() > 5000L) {
                     statusText = "تصویر نمی‌آید"
@@ -142,6 +159,7 @@ object FarmBot {
                 statusText = "نتیجه"
                 val h = find("return_home")
                 if (h != null) {
+                    finishAttack(ctx)
                     tapHit(h)
                     state = S.HOME
                     sleep(3000)
@@ -150,6 +168,15 @@ object FarmBot {
                 }
             }
         }
+    }
+
+    /** Writes down how the attack went (the destruction percent is read from the result screen when it was taught). */
+    private fun finishAttack(ctx: Context) {
+        val p = plan ?: return
+        val percent = readRect("result_percent")
+        BotLog.i("نتیجهٔ حمله: " + (percent?.toString() ?: "؟") + "٪")
+        Learner.record(ctx, p.entries, p.viaAi, p.reason, percent, lastGold, lastElixir)
+        plan = null
     }
 
     private fun scout(ctx: Context) {
@@ -171,6 +198,21 @@ object FarmBot {
         BotLog.i("بیس: طلا " + (gold ?: "؟") + " | اکسیر " + (elixir ?: "؟") + " | تیره " + (dark ?: "؟") + (if (ok) "  ← حمله" else "  ← بعدی"))
         if (ok || skips >= Config.maxSkips(ctx)) {
             if (!ok) BotLog.i("سقف رد کردن رسید؛ به این بیس حمله می‌کنم")
+            // The AI looks at the base (only for bases that passed the loot test, to save the free quota).
+            statusText = "هوش مصنوعی بیس را بررسی می‌کند"
+            val frameCopy = FrameStore.copy()
+            val p = Planner.plan(ctx, frameCopy)
+            frameCopy?.recycle()
+            if (!p.attack && skips < Config.maxSkips(ctx)) {
+                BotLog.i("هوش مصنوعی: این بیس مناسب نیست؛ بعدی")
+                skips++
+                tapHit(next)
+                sleep(2000)
+                return
+            }
+            plan = p
+            lastGold = gold
+            lastElixir = elixir
             state = S.ATTACK
             return
         }
@@ -186,7 +228,9 @@ object FarmBot {
     }
 
     private fun deploy(ctx: Context) {
-        val points = (1..6).mapNotNull { Templates.point("deploy_$it") }
+        val every = (1..6).mapNotNull { Templates.point("deploy_$it") }
+        val chosen = plan?.entries?.mapNotNull { Templates.point("deploy_$it") } ?: emptyList()
+        val points = if (chosen.isNotEmpty()) chosen else every
         if (points.isEmpty()) {
             BotLog.e("نقطهٔ فرود تعریف نشده")
             running = false
@@ -224,6 +268,7 @@ object FarmBot {
             sleep(1000)
             val h = find("return_home")
             if (h != null) {
+                finishAttack(ctx)
                 tapHit(h)
                 state = S.HOME
                 sleep(3000)
@@ -244,6 +289,16 @@ object FarmBot {
     /** When nothing known is on the screen for a long time: close a window, else press back. */
     private fun waitOrRecover() {
         idle++
+        if (idle % 5 == 1) {
+            val want = when (state) {
+                S.HOME -> "attack_home"
+                S.SEARCH -> "find_match"
+                S.SCOUT -> "next_base"
+                else -> "return_home"
+            }
+            val sc = Templates.lastScore(want)
+            BotLog.i("منتظر «" + want + "» هستم؛ نزدیک‌ترین شباهت " + (if (sc < 0f) "؟" else String.format("%.2f", sc)) + " (لازم ۰٫۸۰)")
+        }
         sleep(800)
         if (now() - lastKnown > 25000L) {
             lastKnown = now()

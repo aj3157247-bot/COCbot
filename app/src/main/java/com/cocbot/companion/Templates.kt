@@ -29,6 +29,8 @@ object Templates {
     private val rects = HashMap<String, FloatArray>()
     private val tplGray = HashMap<String, Gray>()
     private var frameGray: Gray? = null
+    private val scores = HashMap<String, Float>()
+    fun lastScore(name: String): Float = scores[name] ?: -1f
     private var frameKey = 0
 
     fun init(ctx: Context) {
@@ -252,10 +254,12 @@ object Templates {
         val y0 = (cy - my).coerceIn(0, maxY)
         val y1 = (cy + my).coerceIn(0, maxY)
         val coarse = search(img, t, x0, y0, x1, y1, 2, 2)
+        scores[name] = coarse[0]
         if (coarse[0] < thr - 0.15f) return null
         val bx = coarse[1].toInt()
         val by = coarse[2].toInt()
         val fine = search(img, t, (bx - 2).coerceIn(0, maxX), (by - 2).coerceIn(0, maxY), (bx + 2).coerceIn(0, maxX), (by + 2).coerceIn(0, maxY), 1, 1)
+        scores[name] = fine[0]
         if (fine[0] < thr) return null
         return Hit((fine[1] + t.w / 2f) / img.w, (fine[2] + t.h / 2f) / img.h, fine[0])
     }
